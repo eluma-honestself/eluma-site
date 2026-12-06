@@ -403,6 +403,7 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
           </div>
           <div><label class="l" for="bmusic">Music you love</label><input type="text" id="bmusic" autocomplete="off"></div>
           <div><label class="l" for="bmsg">Anything you'd like me to know (optional)</label><textarea id="bmsg"></textarea></div>
+          <div><label class="l" for="bcode">Discount code (optional)</label><input type="text" id="bcode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"></div>
           <button class="bsubmit" type="submit">Request this session</button>
           <p class="bnote" id="bnote" role="status" aria-live="polite"></p>
         </form>
@@ -495,6 +496,13 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 
   /* ---- send ---- */
   function val(s){return (f.querySelector(s).value||'').trim()}
+  /* discount code from a shared link: ?code=NAME (or #code-NAME) */
+  try{
+    var cf=f.querySelector('#bcode'),qs=new URLSearchParams(location.search).get('code')||'',hs=(location.hash.match(/^#code-([A-Za-z0-9-]{1,30})$/)||[])[1]||'';
+    var pc=(qs||hs).replace(/[^A-Za-z0-9-]/g,'').toUpperCase().slice(0,30);
+    if(pc&&cf){cf.value=pc;note.textContent='Discount code '+pc+' added. It will be included in your request.';
+      addEventListener('load',function(){setTimeout(function(){f.scrollIntoView({behavior:'smooth',block:'center'})},400)})}
+  }catch(err){}
   f.addEventListener('submit',function(e){
     e.preventDefault();
     if(!date.value){note.textContent='Please choose a date.';dbtn.focus();return}
@@ -504,7 +512,7 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
     var m=val('#bemail');if(!m||m.indexOf('@')<1){note.textContent='Please add a valid email address.';f.querySelector('#bemail').focus();return}
     if(type()==='Group session'&&+f.querySelector('#bpeople').value<2){note.textContent='A group session needs at least 2 people. For one person, please choose a 1:1 session.';return}
     var data={type:type(),date:date.value,time:f.querySelector('#btime').value,people:f.querySelector('#bpeople').value,
-      name:val('#bname'),email:m,phone:val('#bphone'),age:val('#bage'),hobbies:val('#bhobbies'),music:val('#bmusic'),message:val('#bmsg')};
+      name:val('#bname'),email:m,phone:val('#bphone'),age:val('#bage'),hobbies:val('#bhobbies'),music:val('#bmusic'),message:val('#bmsg'),code:val('#bcode')};
     btn.disabled=true;var lbl=btn.textContent;btn.textContent='Sending…';note.textContent='';
     fetch('/api/booking-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
       .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
