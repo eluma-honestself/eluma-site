@@ -449,6 +449,7 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
     date.value=v;
     dbtn.textContent=v?label(v):'Choose a date';
     dbtn.classList.toggle('empty',!v);
+    try{showPrices()}catch(err){}
   }
   function draw(){
     var first=new Date(view.getFullYear(),view.getMonth(),1);
@@ -504,10 +505,11 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
       addEventListener('load',function(){setTimeout(function(){f.scrollIntoView({behavior:'smooth',block:'center'})},400)})}
   }catch(err){}
   /* discount display: codes are re-checked on the server; keep in sync with DISCOUNTS in booking.mjs */
-  var DISCOUNTS={NOBONES:10};
+  var DISCOUNTS={NOBONES:{pct:10,from:'2026-12-01',to:'2026-12-31'}};
   function money(n){return '$'+(Math.round(n*100)%100===0?Math.round(n):n.toFixed(2))}
   function showPrices(){
-    var code=((cf&&cf.value)||'').replace(/[^A-Za-z0-9-]/g,'').toUpperCase(),pct=DISCOUNTS[code]||0;
+    var code=((cf&&cf.value)||'').replace(/[^A-Za-z0-9-]/g,'').toUpperCase(),d=DISCOUNTS[code],dv=date&&date.value;
+    var outside=!!(d&&dv&&(dv<d.from||dv>d.to)),pct=d&&!outside?d.pct:0;
     document.querySelectorAll('.offer .price').forEach(function(el){
       if(!el.hasAttribute('data-orig'))el.setAttribute('data-orig',el.innerHTML);
       var orig=el.getAttribute('data-orig');
@@ -518,9 +520,10 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
     });
     var sum=document.getElementById('bprice');
     if(sum){
-      if(!pct){sum.textContent='';return}
+      if(!pct&&!outside){sum.textContent='';return}
       var unit=type()==='Group session'?50:100,n=type()==='Group session'?(+f.querySelector('#bpeople').value||2):1,base=unit*n;
-      sum.textContent='Code '+code+': -'+pct+'% \u2192 '+money(base*(100-pct)/100)+' instead of '+money(base);
+      if(outside){sum.textContent='Code '+code+' is valid for December 2026 sessions only. This session is at the regular price: '+money(base);return}
+      sum.textContent='Code '+code+': -'+pct+'% on December 2026 sessions'+(dv?' \u2192 '+money(base*(100-pct)/100)+' instead of '+money(base):'. Choose your date to see your price.');
     }
   }
   if(cf){cf.addEventListener('input',showPrices)}
