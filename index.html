@@ -516,7 +516,8 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
       if(!pct){el.innerHTML=orig;return}
       var m=orig.match(/^\$(\d+)(.*)$/);if(!m){el.innerHTML=orig;return}
       var base=+m[1];
-      el.innerHTML='<s style="font-size:.55em;opacity:.55;margin-right:6px">'+money(base)+'</s>'+money(base*(100-pct)/100)+m[2];
+      var tail=m[2]?m[2].replace('per person','per person, instead of '+money(base)):'<small style="display:block">instead of '+money(base)+'</small>';
+      el.innerHTML='<s style="font-size:.55em;opacity:.55;margin-right:6px">'+money(base)+'</s>'+money(base*(100-pct)/100)+tail;
     });
     var sum=document.getElementById('bprice');
     if(sum){
