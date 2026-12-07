@@ -403,7 +403,7 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
           </div>
           <div><label class="l" for="bmusic">Music you love</label><input type="text" id="bmusic" autocomplete="off"></div>
           <div><label class="l" for="bmsg">Anything you'd like me to know (optional)</label><textarea id="bmsg"></textarea></div>
-          <div><label class="l" for="bcode">Discount code (optional)</label><input type="text" id="bcode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"></div>
+          <div><label class="l" for="bcode">Discount code (optional)</label><input type="text" id="bcode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"><div id="bprice" role="status" aria-live="polite" style="margin-top:6px;font-size:14px"></div></div>
           <button class="bsubmit" type="submit">Request this session</button>
           <p class="bnote" id="bnote" role="status" aria-live="polite"></p>
         </form>
@@ -503,6 +503,30 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
     if(pc&&cf){cf.value=pc;note.textContent='Discount code '+pc+' added. It will be included in your request.';
       addEventListener('load',function(){setTimeout(function(){f.scrollIntoView({behavior:'smooth',block:'center'})},400)})}
   }catch(err){}
+  /* discount display: codes are re-checked on the server; keep in sync with DISCOUNTS in booking.mjs */
+  var DISCOUNTS={NOBONES:10};
+  function money(n){return '$'+(Math.round(n*100)%100===0?Math.round(n):n.toFixed(2))}
+  function showPrices(){
+    var code=((cf&&cf.value)||'').replace(/[^A-Za-z0-9-]/g,'').toUpperCase(),pct=DISCOUNTS[code]||0;
+    document.querySelectorAll('.offer .price').forEach(function(el){
+      if(!el.hasAttribute('data-orig'))el.setAttribute('data-orig',el.innerHTML);
+      var orig=el.getAttribute('data-orig');
+      if(!pct){el.innerHTML=orig;return}
+      var m=orig.match(/^\$(\d+)(.*)$/);if(!m){el.innerHTML=orig;return}
+      var base=+m[1];
+      el.innerHTML='<s style="font-size:.55em;opacity:.55;margin-right:6px">'+money(base)+'</s>'+money(base*(100-pct)/100)+m[2];
+    });
+    var sum=document.getElementById('bprice');
+    if(sum){
+      if(!pct){sum.textContent='';return}
+      var unit=type()==='Group session'?50:100,n=type()==='Group session'?(+f.querySelector('#bpeople').value||2):1,base=unit*n;
+      sum.textContent='Code '+code+': -'+pct+'% \u2192 '+money(base*(100-pct)/100)+' instead of '+money(base);
+    }
+  }
+  if(cf){cf.addEventListener('input',showPrices)}
+  radios.forEach(function(r){r.addEventListener('change',showPrices)});
+  f.querySelector('#bpeople').addEventListener('change',showPrices);
+  showPrices();
   f.addEventListener('submit',function(e){
     e.preventDefault();
     if(!date.value){note.textContent='Please choose a date.';dbtn.focus();return}
