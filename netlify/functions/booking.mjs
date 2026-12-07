@@ -145,7 +145,7 @@ function details(b, lang = "fr", over) {
     if (b.hobbies) rows.push(["Passions", b.hobbies]);
     if (b.music) rows.push(["Musique", b.music]);
     if (b.message) rows.push(["Message", b.message]);
-    if (b.code) rows.push(["Code promo", b.discount ? `${b.code} (-${b.discount} %)` : `${b.code} (non reconnu)`]);
+    if (b.code) rows.push(["Code promo", b.discount ? `${b.code} (-${b.discount} %)` : b.codeOutOfDates ? `${b.code} (hors dates : valable pour décembre 2026 seulement)` : `${b.code} (non reconnu)`]);
   }
   return `<table style="border-collapse:collapse;width:100%;background:${C.card};border-radius:14px;margin:6px 0 18px">${rows
     .map(([k, v]) => `<tr><td style="padding:7px 14px;color:${C.soft};vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:7px 14px 7px 0;vertical-align:top">${esc(v).replace(/\n/g, "<br>")}</td></tr>`)
@@ -193,8 +193,8 @@ a{color:${C.ok}}
 // =====================================================================
 // POST /api/booking-request
 // =====================================================================
-// Discount codes (percent off). Keep in sync with DISCOUNTS in index.html.
-const DISCOUNTS = { NOBONES: 10 };
+// Discount codes: percent off for sessions dated from..to (inclusive). Keep in sync with DISCOUNTS in index.html.
+const DISCOUNTS = { NOBONES: { pct: 10, from: "2026-12-01", to: "2026-12-31" } };
 
 async function bookingRequest(req) {
   if (req.method !== "POST") return json({ ok: false, error: "method" }, 405);
@@ -231,7 +231,9 @@ async function bookingRequest(req) {
 
   const unit = b.type === "1:1 session" ? 100 : 50;
   const base = unit * b.people;
-  const pct = DISCOUNTS[b.code] || 0;
+  const disc = DISCOUNTS[b.code];
+  const pct = disc && b.date >= disc.from && b.date <= disc.to ? disc.pct : 0;
+  b.codeOutOfDates = !!disc && !pct;
   const final = Math.round(base * (100 - pct)) / 100;
   const fmt = (n) => "$" + (Number.isInteger(n) ? n : n.toFixed(2));
   const perPerson = b.type === "1:1 session" ? "" : ` (${b.people} × ${fmt(unit)})`;
