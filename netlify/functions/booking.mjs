@@ -145,7 +145,7 @@ function details(b, lang = "fr", over) {
     if (b.hobbies) rows.push(["Passions", b.hobbies]);
     if (b.music) rows.push(["Musique", b.music]);
     if (b.message) rows.push(["Message", b.message]);
-    if (b.code) rows.push(["Code promo", b.code]);
+    if (b.code) rows.push(["Code promo", b.discount ? `${b.code} (-${b.discount} %)` : `${b.code} (non reconnu)`]);
   }
   return `<table style="border-collapse:collapse;width:100%;background:${C.card};border-radius:14px;margin:6px 0 18px">${rows
     .map(([k, v]) => `<tr><td style="padding:7px 14px;color:${C.soft};vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:7px 14px 7px 0;vertical-align:top">${esc(v).replace(/\n/g, "<br>")}</td></tr>`)
@@ -193,6 +193,9 @@ a{color:${C.ok}}
 // =====================================================================
 // POST /api/booking-request
 // =====================================================================
+// Discount codes (percent off). Keep in sync with DISCOUNTS in index.html.
+const DISCOUNTS = { NOBONES: 10 };
+
 async function bookingRequest(req) {
   if (req.method !== "POST") return json({ ok: false, error: "method" }, 405);
   let f;
@@ -226,7 +229,17 @@ async function bookingRequest(req) {
     status: "pending", proposals: [], created: new Date().toISOString(),
   });
 
-  const price = b.type === "1:1 session" ? "$100" : `$${50 * b.people} (${b.people} × $50)`;
+  const unit = b.type === "1:1 session" ? 100 : 50;
+  const base = unit * b.people;
+  const pct = DISCOUNTS[b.code] || 0;
+  const final = Math.round(base * (100 - pct)) / 100;
+  const fmt = (n) => "$" + (Number.isInteger(n) ? n : n.toFixed(2));
+  const perPerson = b.type === "1:1 session" ? "" : ` (${b.people} × ${fmt(unit)})`;
+  const price = pct
+    ? `${fmt(final)} (code ${b.code} : -${pct} %, au lieu de ${fmt(base)})`
+    : `${fmt(base)}${perPerson}`;
+  b.discount = pct;
+  b.total = final;
   try {
     await saveBooking(b);
     await sendEmail({
