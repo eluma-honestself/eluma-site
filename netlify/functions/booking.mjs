@@ -145,6 +145,7 @@ function details(b, lang = "fr", over) {
     if (b.hobbies) rows.push(["Passions", b.hobbies]);
     if (b.music) rows.push(["Musique", b.music]);
     if (b.message) rows.push(["Message", b.message]);
+    if (b.code) rows.push(["Code promo", b.code]);
   }
   return `<table style="border-collapse:collapse;width:100%;background:${C.card};border-radius:14px;margin:6px 0 18px">${rows
     .map(([k, v]) => `<tr><td style="padding:7px 14px;color:${C.soft};vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:7px 14px 7px 0;vertical-align:top">${esc(v).replace(/\n/g, "<br>")}</td></tr>`)
@@ -207,6 +208,7 @@ async function bookingRequest(req) {
     type: clip(f.type, 30), date: clip(f.date, 10), time: clip(f.time, 10), people: parseInt(f.people, 10) || 1,
     name: clip(f.name, 80), email: clip(f.email, 120), phone: clip(f.phone, 40),
     age: clip(f.age, 20), hobbies: clip(f.hobbies, 500), music: clip(f.music, 500), message: clip(f.message, 2000),
+    code: clip(f.code, 30).replace(/[^A-Za-z0-9-]/g, "").toUpperCase(),
   };
   if (!TYPES.includes(b.type)) return json({ ok: false, error: "Please choose a session type." }, 400);
   if (!isISODate(b.date)) return json({ ok: false, error: "Please choose a date." }, 400);
