@@ -93,7 +93,7 @@ async function saveBooking(b) {
 }
 
 // ---------- email (Resend) ----------
-async function sendEmail({ to, subject, html, replyTo }) {
+export async function sendEmail({ to, subject, html, replyTo }) {
   const key = env("RESEND_API_KEY");
   if (!key) throw new Error("RESEND_API_KEY is missing");
   const r = await fetch("https://api.resend.com/emails", {
@@ -156,12 +156,37 @@ const origin = (req) => env("SITE_URL", new URL(req.url).origin).replace(/\/$/, 
 const adminLink = (req, b, a) => `${origin(req)}/booking/admin?id=${b.id}&t=${b.adminToken}${a ? "&a=" + a : ""}`;
 const clientLink = (req, b, o) => `${origin(req)}/booking/choose?id=${b.id}&t=${b.clientToken}&o=${o}`;
 
-async function sendConfirmedToClient(b, message) {
+export const payUrl = (req, b) => `${origin(req)}/booking/pay?id=${b.id}&t=${b.clientToken}`;
+export const owes = (b) => !b.payment?.paid && Number(b.total) > 0;
+
+// "Amount + Pay online" block, only when Stripe is set up and something is left to pay.
+export function paymentBlock(req, b) {
+  if (!owes(b)) return "";
+  const amount = `${money(Number(b.total))} AUD`;
+  if (!env("STRIPE_SECRET_KEY"))
+    return `<p><strong>Amount:</strong> ${esc(amount)}</p>`;
+  return `<div style="background:${C.card};border-radius:14px;padding:14px 16px;margin:6px 0 18px">
+<p style="margin:0 0 10px"><strong>Payment</strong><br>${b.type === "Group session" ? `${esc(b.people)} × $50 · ` : ""}Amount: ${esc(amount)}${b.discount ? ` (code ${esc(b.code)}: -${esc(b.discount)}%)` : ""}</p>
+${btn(payUrl(req, b), "Pay online")}
+<p style="margin:8px 0 0;color:${C.soft};font-size:14px">Secure card payment by Stripe. If you'd rather pay another way, just reply to this email.</p></div>`;
+}
+
+export async function sendConfirmedToClient(b, message, req) {
   await sendEmail({
     to: b.email,
     replyTo: OWNER(),
     subject: `Your breathwork session is confirmed: ${fmtEn(b.date)}`,
-    html: mail(`${textToHtml(message || defaultMessage("confirm", b))}${details(b, "en")}`),
+    html: mail(`${textToHtml(message || defaultMessage("confirm", b))}${details(b, "en")}${paymentBlock(req, b)}`),
+  });
+}
+
+export async function sendRescheduledToClient(b, previous, message, req) {
+  await sendEmail({
+    to: b.email,
+    replyTo: OWNER(),
+    subject: `Your breathwork session has moved to ${fmtEn(b.date)}`,
+    html: mail(`${textToHtml(message || `Hi ${b.name},\n\nI've had to change the date of your session. Here are the new details:\n\nWith warmth,\nEliot`)}
+<p style="color:${C.soft}">Previously: ${esc(fmtEn(previous.date))} at ${esc(previous.time)}</p>${details(b, "en")}${paymentBlock(req, b)}`),
   });
 }
 
@@ -204,6 +229,14 @@ export async function getDiscounts() {
   return DEFAULT_DISCOUNTS;
 }
 
+export const money = (n) => "$" + (Number.isInteger(n) ? n : n.toFixed(2));
+export async function priceFor(type, people, code) {
+  const unit = type === "1:1 session" ? 100 : 50;
+  const base = unit * (type === "1:1 session" ? 1 : people);
+  const pct = (await getDiscounts())[code] || 0;
+  return { unit, base, pct, final: Math.round(base * (100 - pct)) / 100 };
+}
+
 async function bookingRequest(req) {
   if (req.method !== "POST") return json({ ok: false, error: "method" }, 405);
   let f;
@@ -237,15 +270,11 @@ async function bookingRequest(req) {
     status: "pending", proposals: [], created: new Date().toISOString(),
   });
 
-  const unit = b.type === "1:1 session" ? 100 : 50;
-  const base = unit * b.people;
-  const pct = (await getDiscounts())[b.code] || 0;
-  const final = Math.round(base * (100 - pct)) / 100;
-  const fmt = (n) => "$" + (Number.isInteger(n) ? n : n.toFixed(2));
-  const perPerson = b.type === "1:1 session" ? "" : ` (${b.people} × ${fmt(unit)})`;
+  const { unit, base, pct, final } = await priceFor(b.type, b.people, b.code);
+  const perPerson = b.type === "1:1 session" ? "" : ` (${b.people} × ${money(unit)})`;
   const price = pct
-    ? `${fmt(final)} (code ${b.code} : -${pct} %, au lieu de ${fmt(base)})`
-    : `${fmt(base)}${perPerson}`;
+    ? `${money(final)} (code ${b.code} : -${pct} %, au lieu de ${money(base)})`
+    : `${money(base)}${perPerson}`;
   b.discount = pct;
   b.total = final;
   try {
@@ -375,7 +404,7 @@ ${messageBox("propose", b)}
     await blockDay(b.date);
     await saveBooking(b);
     try {
-      await sendConfirmedToClient(b, message);
+      await sendConfirmedToClient(b, message, req);
     } catch (err) {
       console.error(err);
       return page("Séance confirmée, mais le mail n'est pas parti", `<p>Le jour est bien bloqué sur le site. Écris directement à ${esc(b.email)}.</p>`, 500);
@@ -496,7 +525,7 @@ ${btn(adminLink(req, b, "propose"), "Proposer d’autres dates", C.alt)}${btn(ad
   b.confirmedBy = "client";
   await blockDay(b.date);
   await saveBooking(b);
-  try { await sendConfirmedToClient(b); } catch (err) { console.error(err); }
+  try { await sendConfirmedToClient(b, undefined, req); } catch (err) { console.error(err); }
   try {
     await sendEmail({
       to: OWNER(), replyTo: b.email,
@@ -524,3 +553,5 @@ export default async (req) => {
 };
 
 export const config = { path: ["/api/booking-request", "/api/blocked-dates", "/api/discounts", "/booking/admin", "/booking/choose"] };
+
+export { mail, btn, details, textToHtml, defaultMessage, fmtEn, fmtFr, OWNER, origin, page, json, getBooking, saveBooking, blockDay, getBlocked, token, isISODate, clip, minBookable, C };

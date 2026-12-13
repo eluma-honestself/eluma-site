@@ -36,7 +36,21 @@ Réglage à faire une seule fois dans Netlify (*Site configuration → Environme
 
 Sans cette variable, la page reste fermée. Après 5 mots de passe faux, la connexion est bloquée 15 minutes. La session dure 12 heures.
 
-- **Réservations** : les demandes à traiter (Confirmer / Proposer / Refuser ouvrent les mêmes pages que dans l'email), les séances à venir, et un bouton pour annuler une séance confirmée (le jour redevient réservable ; le client n'est pas prévenu automatiquement).
+- **Réservations** : les demandes à traiter (Confirmer / Proposer / Refuser ouvrent les mêmes pages que dans l'email), les séances à venir avec leur statut de paiement (À payer / Payé), et pour chaque séance confirmée : Déplacer (le client reçoit un email avec la nouvelle date), Marquer payé (espèces, virement…), Renvoyer le lien de paiement, Annuler (le jour redevient réservable ; le client n'est pas prévenu automatiquement).
+- **Nouvelle séance** : tu choisis la date pour quelqu'un (nom, email, type, nombre de personnes, date, heure, code promo). La séance est confirmée, le jour est bloqué, et la personne reçoit un email avec la date, l'heure, le montant et le lien de paiement.
 - **Jours bloqués** : bloquer un jour ou une période (vacances), débloquer.
 - **Avis** : publier, refuser, retirer un avis publié.
 - **Codes promo** : ajouter, modifier ou supprimer un code. Le site et les demandes utilisent la liste tout de suite.
+
+## Paiement en ligne (Stripe, en AUD)
+Prix : 100 $ en individuel, 50 $ par personne en groupe (1 → 50 $, 2 → 100 $, 3 → 150 $… jusqu'à 6), moins le code promo éventuel.
+
+Fonctionnement : quand une séance est confirmée (par toi, ou quand le client choisit une date proposée, ou depuis « Nouvelle séance »), le mail de confirmation contient le montant et un bouton « Pay online ». Le client paie sur la page sécurisée de Stripe. Le site marque alors la séance « Payée » et envoie un reçu au client et un avis à Eliot. Les données de carte ne passent jamais par ce site.
+
+Réglages à faire une seule fois :
+1. Créer un compte sur stripe.com et activer le compte (AUD).
+2. Dans Stripe → Développeurs → Clés API : copier la clé secrète (`sk_live_…`).
+3. Dans Stripe → Développeurs → Webhooks : ajouter l'adresse `https://elumabreathwork.sarl/api/stripe-webhook`, événements `checkout.session.completed` et `checkout.session.async_payment_succeeded`, puis copier le « secret de signature » (`whsec_…`).
+4. Dans Netlify (*Environment variables*) : `STRIPE_SECRET_KEY` = la clé secrète, `STRIPE_WEBHOOK_SECRET` = le secret du webhook. Relancer un déploiement.
+
+Pour tester sans argent réel, utiliser d'abord les clés de test (`sk_test_…`) et la carte 4242 4242 4242 4242. Les remboursements se font depuis le tableau de bord Stripe.

@@ -9,7 +9,11 @@
 // every change is a POST, and login attempts are limited.
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
-import { store as bookingStore, esc, todayISO, addDays, getDiscounts } from "./booking.mjs";
+import {
+  store as bookingStore, esc, todayISO, addDays, getDiscounts, priceFor, money, SLOTS, saveBooking, blockDay, token, owes,
+  sendConfirmedToClient, sendRescheduledToClient, sendEmail, mail, paymentBlock, fmtEn, OWNER,
+} from "./booking.mjs";
+import { markPaid } from "./stripe.mjs";
 
 const env = (k, d) => {
   const v = globalThis.Netlify?.env?.get(k) ?? process.env[k];
@@ -58,7 +62,7 @@ async function clearFails() {
 const C = { ink: "#1f2a5c", soft: "#6b6f8a", bg: "#f6f1ea", card: "#fbeee5", ok: "#3b4b94", alt: "#E8903C", no: "#9a9cb0", bad: "#b3412f" };
 
 function layout(title, body, { status = 200, nav = true, headers = {}, tab = "" } = {}) {
-  const tabs = [["bookings", "Réservations"], ["dates", "Jours bloqués"], ["reviews", "Avis"], ["promo", "Codes promo"]];
+  const tabs = [["bookings", "Réservations"], ["new", "Nouvelle séance"], ["dates", "Jours bloqués"], ["reviews", "Avis"], ["promo", "Codes promo"]];
   return new Response(
     `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>${esc(title)} · eluma admin</title>
@@ -160,18 +164,38 @@ async function tabBookings(req, msg) {
   const all = (await listAll(bookingStore(), "booking/")).sort((a, b) => String(b.created).localeCompare(String(a.created)));
   const today = todayISO();
   const link = (b, a) => `${origin(req)}/booking/admin?id=${b.id}&t=${b.adminToken}${a ? "&a=" + a : ""}`;
+  const stripeOn = !!env("STRIPE_SECRET_KEY");
+  const pay = (b) => {
+    if (b.status !== "confirmed") return "";
+    if (b.payment?.paid) return `<span class="pill confirmed">Payé${b.payment.method === "stripe" ? " en ligne" : " (" + esc(b.payment.method) + ")"}</span>`;
+    if (!(Number(b.total) > 0)) return `<span class="pill">Gratuit</span>`;
+    return `<span class="pill pending">À payer ${esc(money(Number(b.total)))}</span>`;
+  };
+  const hid = (b, a) => `<input type="hidden" name="action" value="${a}"><input type="hidden" name="id" value="${esc(b.id)}">`;
   const card = (b) => {
     const open = b.status === "pending" || b.status === "proposed";
     const price = b.total != null ? ` · $${b.total}${b.discount ? ` (code ${esc(b.code)} -${b.discount}%)` : ""}` : "";
+    const conf = b.status === "confirmed";
     return `<div class="card${b.status === "pending" ? " tint" : ""}"><div class="row"><div>
-<strong>${esc(b.name)}</strong> <span class="pill ${esc(b.status)}">${esc(STATUS[b.status] || b.status)}</span><br>
+<strong>${esc(b.name)}</strong> <span class="pill ${esc(b.status)}">${esc(STATUS[b.status] || b.status)}</span> ${pay(b)}<br>
 <span class="k">${esc(b.type)}${b.type === "Group session" ? " · " + esc(b.people) + " pers." : ""} · ${esc(fmtFr(b.date))} à ${esc(b.time)}${price}</span><br>
 <span class="k">${esc(b.email)}${b.phone ? " · " + esc(b.phone) : ""}</span>
 ${b.message ? `<div class="k" style="margin-top:6px;white-space:pre-line">« ${esc(b.message)} »</div>` : ""}
 </div><div>
 ${open ? `<a class="b sm" href="${esc(link(b, "confirm"))}">Confirmer</a> <a class="b alt sm" href="${esc(link(b, "propose"))}">Proposer</a> <a class="b muted sm" href="${esc(link(b, "decline"))}">Refuser</a>` : ""}
-${b.status === "confirmed" ? `<form class="inline" method="POST" action="/admin" onsubmit="return confirm('Annuler cette séance et libérer le jour ? Le client ne sera pas prévenu automatiquement.')"><input type="hidden" name="action" value="cancel-booking"><input type="hidden" name="id" value="${esc(b.id)}"><button class="b bad sm">Annuler la séance</button></form>` : ""}
-</div></div></div>`;
+${conf && owes(b) && stripeOn ? `<form class="inline" method="POST" action="/admin">${hid(b, "resend-payment")}<button class="b alt sm">Renvoyer le lien de paiement</button></form>` : ""}
+</div></div>
+${conf ? `<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px 14px">
+<details><summary class="b sm">Déplacer</summary><form method="POST" action="/admin" style="margin-top:8px">${hid(b, "reschedule-booking")}
+<input type="date" name="date" min="${today}" value="${esc(b.date)}" required> ${timeSelect("time", b.time)}
+<label class="hint"><input type="checkbox" name="notify" value="1" checked> Prévenir ${esc(b.name)} par email</label>
+<textarea name="message" rows="3" placeholder="Message personnel (facultatif)"></textarea>
+<button class="b sm" style="margin-top:6px">Déplacer la séance</button></form></details>
+${!b.payment?.paid && Number(b.total) > 0 ? `<details><summary class="b muted sm">Marquer payé</summary><form method="POST" action="/admin" style="margin-top:8px">${hid(b, "mark-paid")}
+<select name="method"><option>espèces</option><option>virement</option><option>autre</option></select>
+<button class="b sm">Enregistrer le paiement</button></form></details>` : ""}
+<form class="inline" method="POST" action="/admin" onsubmit="return confirm('Annuler cette séance et libérer le jour ? Le client ne sera pas prévenu automatiquement.')">${hid(b, "cancel-booking")}<button class="b bad sm">Annuler la séance</button></form>
+</div>` : ""}</div>`;
   };
   const todo = all.filter((b) => b.status === "pending" || b.status === "proposed");
   const upcoming = all.filter((b) => b.status === "confirmed" && b.date >= today).sort((a, b) => a.date.localeCompare(b.date));
@@ -200,6 +224,27 @@ async function tabDates(msg) {
     return `<div class="chip"><span>${esc(fmtShort(d))}${bk ? ` <span class="k">· ${esc(bk.name)}</span>` : ""}</span>
 <form class="inline" method="POST" action="/admin" onsubmit="return confirm('Débloquer ce jour${bk ? " ? Une séance confirmée y est rattachée" : ""} ?')"><input type="hidden" name="action" value="unblock-date"><input type="hidden" name="date" value="${esc(d)}"><button class="b muted sm" title="Débloquer">Débloquer</button></form></div>`;
   }).join("") || '<p class="k">Aucun jour bloqué.</p>'}</div>`;
+}
+
+const timeSelect = (name, sel) => `<select name="${name}">${SLOTS.map((t) => `<option${t === sel ? " selected" : ""}>${esc(t)}</option>`).join("")}${sel && !SLOTS.includes(sel) ? `<option selected>${esc(sel)}</option>` : ""}</select>`;
+
+async function tabNew(msg) {
+  const today = todayISO();
+  const stripeOn = !!env("STRIPE_SECRET_KEY");
+  return `<h1>Nouvelle séance</h1><p class="sub">Choisis la date pour quelqu'un : la séance est confirmée tout de suite, le jour est bloqué sur le site, et la personne reçoit un email avec la date, l'heure et le montant${stripeOn ? " (avec le lien de paiement en ligne)" : ""}.</p>${msg}
+${stripeOn ? "" : '<p class="note">Le paiement en ligne n\'est pas encore activé (variable STRIPE_SECRET_KEY absente) : l\'email indiquera seulement le montant.</p>'}
+<form class="card" method="POST" action="/admin"><input type="hidden" name="action" value="create-booking">
+<label>Nom</label><input type="text" name="name" maxlength="80" required>
+<label>Email</label><input type="email" name="email" maxlength="120" required style="width:100%">
+<label>Téléphone <span class="hint">(facultatif)</span></label><input type="text" name="phone" maxlength="40">
+<label>Type de séance</label><select name="type"><option value="1:1 session">Individuelle (1:1) · $100</option><option value="Group session">Groupe · $50 par personne</option></select>
+<label>Nombre de personnes <span class="hint">(groupe : 2 à 6)</span></label><input type="number" name="people" min="1" max="6" value="1" style="width:90px">
+<label>Date et heure</label><input type="date" name="date" min="${today}" required> ${timeSelect("time", SLOTS[0])}
+<label>Code promo <span class="hint">(facultatif)</span></label><input type="text" name="code" maxlength="30" style="width:200px;text-transform:uppercase">
+<label>Paiement</label><select name="paid"><option value="">À payer par le client</option><option value="espèces">Déjà payé en espèces</option><option value="virement">Déjà payé par virement</option><option value="autre">Déjà payé (autre)</option></select>
+<label>Message personnel <span class="hint">(facultatif : remplace le texte par défaut de l'email, le récapitulatif et le paiement sont ajoutés dessous)</span></label><textarea name="message" rows="4" placeholder="Hi …"></textarea>
+<p><label class="hint" style="font-weight:400"><input type="checkbox" name="notify" value="1" checked> Envoyer l'email à la personne</label></p>
+<p><button class="b">Créer la séance</button></p></form>`;
 }
 
 const starsTxt = (n) => (n ? "★".repeat(n) + "☆".repeat(5 - n) : "—");
@@ -286,6 +331,87 @@ export default async (req) => {
         return redirect("bookings", `Séance de ${b.name} annulée, le ${fmtFr(b.date)} est de nouveau réservable. Pense à prévenir ${b.name}.`);
       }
 
+      if (action === "create-booking") {
+        const types = ["1:1 session", "Group session"];
+        const b = {
+          type: clip(f.get("type"), 30), date: clip(f.get("date"), 10), time: clip(f.get("time"), 10),
+          people: parseInt(f.get("people"), 10) || 1, name: clip(f.get("name"), 80), email: clip(f.get("email"), 120),
+          phone: clip(f.get("phone"), 40), message: "", code: clip(f.get("code"), 30).replace(/[^A-Za-z0-9-]/g, "").toUpperCase(),
+        };
+        if (!types.includes(b.type) || !b.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email)) return redirect("new", "Vérifie le nom, l'email et le type de séance.");
+        if (!isISODate(b.date) || b.date < todayISO()) return redirect("new", "Choisis une date à partir d'aujourd'hui.");
+        if (!SLOTS.includes(b.time)) return redirect("new", "Heure invalide.");
+        if (b.type === "Group session" && !(b.people >= 2 && b.people <= 6)) return redirect("new", "Une séance de groupe, c'est de 2 à 6 personnes.");
+        if (b.type === "1:1 session") b.people = 1;
+        if ((await getBlocked()).includes(b.date)) return redirect("new", `${fmtFr(b.date)} est déjà pris ou bloqué. Choisis un autre jour.`);
+        const { pct, final } = await priceFor(b.type, b.people, b.code);
+        Object.assign(b, { id: token().slice(0, 12), adminToken: token(), clientToken: token(), status: "confirmed", confirmedBy: "owner", createdBy: "admin",
+          proposals: [], created: new Date().toISOString(), discount: pct, total: final });
+        const paidWith = clip(f.get("paid"), 20);
+        if (paidWith) b.payment = { paid: true, method: paidWith, amount: final, paidAt: new Date().toISOString() };
+        await saveBooking(b);
+        await blockDay(b.date);
+        let mailNote = "";
+        if (f.get("notify")) {
+          try {
+            const personal = clip(f.get("message"), 3000);
+            await sendConfirmedToClient(b, personal || undefined, req);
+            mailNote = ` Un email a été envoyé à ${b.email}.`;
+          } catch (err) {
+            console.error(err);
+            mailNote = ` ATTENTION : l'email n'est pas parti, écris directement à ${b.email}.`;
+          }
+        }
+        return redirect("bookings", `Séance créée pour ${b.name} le ${fmtFr(b.date)} à ${b.time}, ${money(final)}.${mailNote}`);
+      }
+
+      if (action === "reschedule-booking") {
+        const id = String(f.get("id") || "");
+        const b = /^[a-f0-9]{12}$/.test(id) ? await bs.get("booking/" + id, { type: "json" }) : null;
+        if (!b || b.status !== "confirmed") return redirect("bookings", "Séance introuvable ou non confirmée.");
+        const date = clip(f.get("date"), 10), time = clip(f.get("time"), 10);
+        if (!isISODate(date) || date < todayISO() || !SLOTS.includes(time)) return redirect("bookings", "Date ou heure invalide.");
+        const all = await listAll(bs, "booking/");
+        const takenByOther = all.some((x) => x.id !== id && x.status === "confirmed" && x.date === date);
+        const manuallyBlocked = (await getBlocked()).includes(date) && date !== b.date;
+        if (takenByOther || manuallyBlocked) return redirect("bookings", `${fmtFr(date)} est déjà pris ou bloqué.`);
+        if (date === b.date && time === b.time) return redirect("bookings", "Rien à changer.");
+        const previous = { date: b.date, time: b.time };
+        b.history = [...(b.history || []), { ...previous, movedAt: new Date().toISOString() }];
+        b.date = date; b.time = time;
+        await saveBooking(b);
+        if (previous.date !== date) {
+          const others = all.some((x) => x.id !== id && x.status === "confirmed" && x.date === previous.date);
+          await setBlocked([...(await getBlocked()).filter((d) => d !== previous.date || others), date]);
+        }
+        let note = "";
+        if (f.get("notify")) {
+          try { await sendRescheduledToClient(b, previous, clip(f.get("message"), 3000) ? clip(f.get("message"), 3000) : undefined, req); note = ` ${b.name} a reçu un email.`; }
+          catch (err) { console.error(err); note = ` ATTENTION : l'email n'est pas parti, écris directement à ${b.email}.`; }
+        }
+        return redirect("bookings", `Séance de ${b.name} déplacée au ${fmtFr(date)} à ${time}.${note}`);
+      }
+
+      if (action === "mark-paid") {
+        const id = String(f.get("id") || "");
+        const b = /^[a-f0-9]{12}$/.test(id) ? await bs.get("booking/" + id, { type: "json" }) : null;
+        if (!b || b.status !== "confirmed") return redirect("bookings", "Séance introuvable.");
+        const method = ["espèces", "virement", "autre"].includes(String(f.get("method"))) ? String(f.get("method")) : "autre";
+        await markPaid(b, { method });
+        return redirect("bookings", `Paiement de ${b.name} enregistré (${method}).`);
+      }
+
+      if (action === "resend-payment") {
+        const id = String(f.get("id") || "");
+        const b = /^[a-f0-9]{12}$/.test(id) ? await bs.get("booking/" + id, { type: "json" }) : null;
+        if (!b || b.status !== "confirmed" || !owes(b)) return redirect("bookings", "Rien à payer pour cette séance.");
+        try {
+          await sendEmail({ to: b.email, replyTo: OWNER(), subject: `Payment for your breathwork session: ${fmtEn(b.date)}`,
+            html: mail(`<p>Hi ${esc(b.name)},</p><p>Here is the payment link for your session on ${esc(fmtEn(b.date))} at ${esc(b.time)}.</p>${paymentBlock(req, b)}<p>With warmth,<br>Eliot</p>`) });
+        } catch (err) { console.error(err); return redirect("bookings", `L'email n'est pas parti, écris directement à ${b.email}.`); }
+        return redirect("bookings", `Lien de paiement renvoyé à ${b.name}.`);
+      }
+
       if (action === "block-date") {
         const d = clip(f.get("date"), 10);
         if (!isISODate(d) || d < todayISO()) return redirect("dates", "Date invalide.");
@@ -355,10 +481,10 @@ export default async (req) => {
     }
 
     // ----- signed in: pages -----
-    const tab = ["bookings", "dates", "reviews", "promo"].includes(url.searchParams.get("tab")) ? url.searchParams.get("tab") : "bookings";
+    const tab = ["bookings", "new", "dates", "reviews", "promo"].includes(url.searchParams.get("tab")) ? url.searchParams.get("tab") : "bookings";
     const m = url.searchParams.get("m");
     const msg = m ? `<p class="note">${esc(m.slice(0, 300))}</p>` : "";
-    const body = tab === "dates" ? await tabDates(msg) : tab === "reviews" ? await tabReviews(msg) : tab === "promo" ? await tabPromo(msg) : await tabBookings(req, msg);
+    const body = tab === "new" ? await tabNew(msg) : tab === "dates" ? await tabDates(msg) : tab === "reviews" ? await tabReviews(msg) : tab === "promo" ? await tabPromo(msg) : await tabBookings(req, msg);
     return layout(tab, body, { tab });
   } catch (err) {
     console.error("admin failed:", err);
