@@ -167,6 +167,7 @@ async function tabBookings(req, msg) {
   const stripeOn = !!env("STRIPE_SECRET_KEY");
   const pay = (b) => {
     if (b.status !== "confirmed") return "";
+    if (b.payment?.refunded) return `<span class="pill declined">Remboursé ${esc(money(Number(b.payment.refundedAmount || 0)))}</span>`;
     if (b.payment?.paid) return `<span class="pill confirmed">Payé${b.payment.method === "stripe" ? " en ligne" : " (" + esc(b.payment.method) + ")"}</span>`;
     if (!(Number(b.total) > 0)) return `<span class="pill">Gratuit</span>`;
     return `<span class="pill pending">À payer ${esc(money(Number(b.total)))}</span>`;

@@ -19,10 +19,14 @@ function sameToken(a, b) {
   return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-async function stripeCall(method, path, params) {
+async function stripeCall(method, path, params, idempotencyKey) {
   const r = await fetch(STRIPE + path, {
     method,
-    headers: { Authorization: "Bearer " + stripeKey(), ...(params ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
+    headers: {
+      Authorization: "Bearer " + stripeKey(),
+      ...(params ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    },
     ...(params ? { body: new URLSearchParams(params).toString() } : {}),
   });
   const data = await r.json().catch(() => ({}));
@@ -112,7 +116,10 @@ async function pay(req) {
       "line_items[0][price_data][product_data][name]": `Breathwork ${b.type === "1:1 session" ? "1:1 session" : `group session (${b.people})`}, ${fmtEn(b.date)} ${b.time}`,
       "metadata[booking_id]": b.id,
       "payment_intent_data[metadata][booking_id]": b.id,
-    });
+      "payment_intent_data[description]": `Eluma breathwork: ${b.name}, ${b.date} ${b.time}`,
+    },
+    // a double click (or a retry) within the same minute reuses the same session instead of creating two
+    `checkout-${b.id}-${cents}-${Math.floor(Date.now() / 60000)}`);
     b.payment = { ...(b.payment || {}), sessionId: s.id, startedAt: new Date().toISOString() };
     await saveBooking(b);
     return new Response(null, { status: 303, headers: { Location: s.url, "Cache-Control": "no-store" } });
@@ -140,6 +147,34 @@ async function webhook(req) {
   if (!verifySignature(raw, req.headers.get("stripe-signature"), secret)) return json({ ok: false, error: "signature" }, 400);
   let ev;
   try { ev = JSON.parse(raw); } catch { return json({ ok: false }, 400); }
+
+  if (ev.type === "checkout.session.expired") {
+    const s = ev.data?.object || {};
+    const b = await getBooking(s.metadata?.booking_id || s.client_reference_id);
+    if (b && !b.payment?.paid && b.payment?.sessionId === s.id) {
+      delete b.payment.sessionId; // the client simply gets a fresh session next time they click "Pay"
+      await saveBooking(b);
+    }
+  }
+
+  if (ev.type === "charge.refunded") {
+    const c = ev.data?.object || {};
+    const b = await getBooking(c.metadata?.booking_id);
+    if (b?.payment?.paid && !b.payment.refunded) {
+      b.payment.refunded = true;
+      b.payment.refundedAmount = (c.amount_refunded ?? 0) / 100;
+      b.payment.refundedAt = new Date().toISOString();
+      await saveBooking(b);
+      try {
+        await sendEmail({
+          to: OWNER(), replyTo: b.email,
+          subject: `↩️ Remboursement : ${b.name}, ${fmtFr(b.date)}`,
+          html: mail(`<p>Un remboursement de <strong>${esc(money(b.payment.refundedAmount))} AUD</strong> a été fait à ${esc(b.name)} depuis Stripe.</p>
+<p>La séance n'est pas annulée automatiquement : si besoin, annule-la dans le back office pour libérer le jour.</p>${details(b, "fr")}`),
+        });
+      } catch (err) { console.error("refund notice failed:", err); }
+    }
+  }
 
   if (ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") {
     const s = ev.data?.object || {};

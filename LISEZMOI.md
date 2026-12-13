@@ -50,7 +50,7 @@ Fonctionnement : quand une séance est confirmée (par toi, ou quand le client c
 Réglages à faire une seule fois :
 1. Créer un compte sur stripe.com et activer le compte (AUD).
 2. Dans Stripe → Développeurs → Clés API : copier la clé secrète (`sk_live_…`).
-3. Dans Stripe → Développeurs → Webhooks : ajouter l'adresse `https://elumabreathwork.sarl/api/stripe-webhook`, événements `checkout.session.completed` et `checkout.session.async_payment_succeeded`, puis copier le « secret de signature » (`whsec_…`).
+3. Dans Stripe → Développeurs → Webhooks : ajouter l'adresse `https://elumabreathwork.sarl/api/stripe-webhook`, événements `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired` et `charge.refunded`, puis copier le « secret de signature » (`whsec_…`).
 4. Dans Netlify (*Environment variables*) : `STRIPE_SECRET_KEY` = la clé secrète, `STRIPE_WEBHOOK_SECRET` = le secret du webhook. Relancer un déploiement.
 
 Pour tester sans argent réel, utiliser d'abord les clés de test (`sk_test_…`) et la carte 4242 4242 4242 4242. Les remboursements se font depuis le tableau de bord Stripe.
