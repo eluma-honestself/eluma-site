@@ -503,8 +503,9 @@ button.rv-card:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
     if(pc&&cf){cf.value=pc;note.textContent='Discount code '+pc+' added. It will be included in your request.';
       addEventListener('load',function(){setTimeout(function(){f.scrollIntoView({behavior:'smooth',block:'center'})},400)})}
   }catch(err){}
-  /* discount display: codes are re-checked on the server; keep in sync with DISCOUNTS in booking.mjs */
+  /* discount display: codes are re-checked on the server; the live list comes from /api/discounts (editable in /admin) */
   var DISCOUNTS={NOBONES:10};
+  fetch('/api/discounts',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){if(d&&typeof d==='object'){DISCOUNTS=d;showPrices()}}).catch(function(){});
   function money(n){return '$'+(Math.round(n*100)%100===0?Math.round(n):n.toFixed(2))}
   function showPrices(){
     var code=((cf&&cf.value)||'').replace(/[^A-Za-z0-9-]/g,'').toUpperCase(),pct=DISCOUNTS[code]||0;

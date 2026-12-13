@@ -24,3 +24,19 @@ Le compte Resend doit être créé avec l'adresse eluma.honestself@gmail.com : s
 4. « Refuser » ouvre une page de confirmation. L'avis n'est jamais affiché.
 
 Les 5 premiers avis restent écrits dans `index.html`.
+
+## Back office (`/admin`)
+Une page protégée par mot de passe pour gérer le site : réservations, jours bloqués, avis, codes promo.
+
+Réglage à faire une seule fois dans Netlify (*Site configuration → Environment variables*) :
+
+| Nom | Valeur |
+|---|---|
+| `ADMIN_PASSWORD` | le mot de passe de ton choix (long, unique) |
+
+Sans cette variable, la page reste fermée. Après 5 mots de passe faux, la connexion est bloquée 15 minutes. La session dure 12 heures.
+
+- **Réservations** : les demandes à traiter (Confirmer / Proposer / Refuser ouvrent les mêmes pages que dans l'email), les séances à venir, et un bouton pour annuler une séance confirmée (le jour redevient réservable ; le client n'est pas prévenu automatiquement).
+- **Jours bloqués** : bloquer un jour ou une période (vacances), débloquer.
+- **Avis** : publier, refuser, retirer un avis publié.
+- **Codes promo** : ajouter, modifier ou supprimer un code. Le site et les demandes utilisent la liste tout de suite.

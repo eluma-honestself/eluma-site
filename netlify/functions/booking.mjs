@@ -194,7 +194,15 @@ a{color:${C.ok}}
 // POST /api/booking-request
 // =====================================================================
 // Discount codes (percent off). Keep in sync with DISCOUNTS in index.html.
-const DISCOUNTS = { NOBONES: 10 };
+// Editable from /admin (stored in the "settings/discounts" blob). DEFAULT_DISCOUNTS is the fallback.
+export const DEFAULT_DISCOUNTS = { NOBONES: 10 };
+export async function getDiscounts() {
+  try {
+    const v = await store().get("settings/discounts", { type: "json" });
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+  } catch {}
+  return DEFAULT_DISCOUNTS;
+}
 
 async function bookingRequest(req) {
   if (req.method !== "POST") return json({ ok: false, error: "method" }, 405);
@@ -231,7 +239,7 @@ async function bookingRequest(req) {
 
   const unit = b.type === "1:1 session" ? 100 : 50;
   const base = unit * b.people;
-  const pct = DISCOUNTS[b.code] || 0;
+  const pct = (await getDiscounts())[b.code] || 0;
   const final = Math.round(base * (100 - pct)) / 100;
   const fmt = (n) => "$" + (Number.isInteger(n) ? n : n.toFixed(2));
   const perPerson = b.type === "1:1 session" ? "" : ` (${b.people} × ${fmt(unit)})`;
@@ -274,6 +282,11 @@ ${details(b, "en")}
   }
 
   return json({ ok: true, message: `Thank you ${b.name}! Your request for ${fmtEn(b.date)} has been sent. You'll receive an email once Eliot confirms it.` });
+}
+
+// GET /api/discounts: read by the website to show the reduced price.
+async function discountsApi() {
+  return json(await getDiscounts());
 }
 
 // =====================================================================
@@ -500,6 +513,7 @@ export default async (req) => {
   try {
     if (path === "/api/booking-request") return await bookingRequest(req);
     if (path === "/api/blocked-dates") return await blockedDates();
+    if (path === "/api/discounts") return await discountsApi();
     if (path === "/booking/admin") return await admin(req);
     if (path === "/booking/choose") return await choose(req);
   } catch (err) {
@@ -509,4 +523,4 @@ export default async (req) => {
   return new Response("Not found", { status: 404 });
 };
 
-export const config = { path: ["/api/booking-request", "/api/blocked-dates", "/booking/admin", "/booking/choose"] };
+export const config = { path: ["/api/booking-request", "/api/blocked-dates", "/api/discounts", "/booking/admin", "/booking/choose"] };
